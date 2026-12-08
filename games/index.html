@@ -1,0 +1,301 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Neon Dodger</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      background: #090a0f;
+      color: #f3f4f6;
+      font-family: system-ui, -apple-system, sans-serif;
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      height: 100vh;
+      overflow: hidden;
+      user-select: none;
+    }
+    canvas {
+      background: radial-gradient(circle at center, #131726 0%, #090a0f 100%);
+      border: 2px solid #2e3244;
+      border-radius: 12px;
+      box-shadow: 0 0 40px rgba(99, 102, 241, 0.15);
+      max-width: 95vw;
+      max-height: 92vh;
+    }
+  </style>
+</head>
+<body>
+
+  <canvas id="game" width="600" height="700"></canvas>
+
+  <script>
+    const canvas = document.getElementById("game");
+    const ctx = canvas.getContext("2d");
+
+    // Simple Retro Sound Generator (No external audio files needed)
+    const audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+    function playTone(freq, type, duration, vol = 0.1) {
+      if (audioCtx.state === "suspended") audioCtx.resume();
+      const osc = audioCtx.createOscillator();
+      const gain = audioCtx.createGain();
+      osc.type = type;
+      osc.frequency.setValueAtTime(freq, audioCtx.currentTime);
+      gain.gain.setValueAtTime(vol, audioCtx.currentTime);
+      gain.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + duration);
+      osc.connect(gain);
+      gain.connect(audioCtx.destination);
+      osc.start();
+      osc.stop(audioCtx.currentTime + duration);
+    }
+
+    // Game State
+    let state = "START"; // START, PLAYING, GAMEOVER
+    let score = 0;
+    let highScore = Number(localStorage.getItem("neon_dodger_best")) || 0;
+    let frameCount = 0;
+    let keys = {};
+
+    const player = {
+      x: canvas.width / 2 - 20,
+      y: canvas.height - 70,
+      w: 40,
+      h: 40,
+      speed: 7,
+      color: "#6366f1"
+    };
+
+    let hazards = [];
+    let orbs = [];
+    let particles = [];
+
+    // Input Listeners (Keyboard + Mouse/Touch)
+    window.addEventListener("keydown", e => {
+      keys[e.code] = true;
+      if ((e.code === "Space" || e.code === "Enter") && state !== "PLAYING") {
+        startGame();
+      }
+    });
+    window.addEventListener("keyup", e => keys[e.code] = false);
+
+    canvas.addEventListener("pointermove", e => {
+      if (state !== "PLAYING") return;
+      const rect = canvas.getBoundingClientRect();
+      const scaleX = canvas.width / rect.width;
+      const mouseX = (e.clientX - rect.left) * scaleX;
+      player.x = Math.max(0, Math.min(canvas.width - player.w, mouseX - player.w / 2));
+    });
+
+    canvas.addEventListener("pointerdown", () => {
+      if (state !== "PLAYING") startGame();
+    });
+
+    function startGame() {
+      state = "PLAYING";
+      score = 0;
+      frameCount = 0;
+      hazards = [];
+      orbs = [];
+      particles = [];
+      player.x = canvas.width / 2 - player.w / 2;
+      playTone(440, "sine", 0.15);
+    }
+
+    function spawnParticles(x, y, color, count = 12) {
+      for (let i = 0; i < count; i++) {
+        particles.push({
+          x, y,
+          vx: (Math.random() - 0.5) * 8,
+          vy: (Math.random() - 0.5) * 8,
+          life: 1,
+          color
+        });
+      }
+    }
+
+    function update() {
+      if (state !== "PLAYING") return;
+      frameCount++;
+
+      // Player Movement
+      if (keys["ArrowLeft"] || keys["KeyA"]) player.x -= player.speed;
+      if (keys["ArrowRight"] || keys["KeyD"]) player.x += player.speed;
+      player.x = Math.max(0, Math.min(canvas.width - player.w, player.x));
+
+      // Difficulty ramps up smoothly over time
+      const speedMultiplier = 1 + score * 0.015;
+      const spawnRate = Math.max(14, Math.floor(34 - score * 0.3));
+
+      // Spawn Red Hazards
+      if (frameCount % spawnRate === 0) {
+        const size = 24 + Math.random() * 26;
+        hazards.push({
+          x: Math.random() * (canvas.width - size),
+          y: -size,
+          w: size,
+          h: size,
+          speed: (4 + Math.random() * 3) * speedMultiplier
+        });
+      }
+
+      // Spawn Gold Bonus Orbs
+      if (frameCount % 95 === 0) {
+        orbs.push({
+          x: 30 + Math.random() * (canvas.width - 60),
+          y: -20,
+          r: 11,
+          speed: 3.5 * speedMultiplier
+        });
+      }
+
+      // Update Hazards
+      for (let i = hazards.length - 1; i >= 0; i--) {
+        const h = hazards[i];
+        h.y += h.speed;
+
+        // Collision Check
+        if (
+          player.x < h.x + h.w &&
+          player.x + player.w > h.x &&
+          player.y < h.y + h.h &&
+          player.y + player.h > h.y
+        ) {
+          state = "GAMEOVER";
+          if (score > highScore) {
+            highScore = score;
+            localStorage.setItem("neon_dodger_best", highScore);
+          }
+          spawnParticles(player.x + player.w / 2, player.y + player.h / 2, "#ef4444", 25);
+          playTone(130, "sawtooth", 0.35, 0.15);
+        }
+
+        if (h.y > canvas.height) {
+          hazards.splice(i, 1);
+          score++;
+        }
+      }
+
+      // Update Orbs
+      for (let i = orbs.length - 1; i >= 0; i--) {
+        const o = orbs[i];
+        o.y += o.speed;
+
+        const dx = (player.x + player.w / 2) - o.x;
+        const dy = (player.y + player.h / 2) - o.y;
+        if (Math.hypot(dx, dy) < o.r + player.w / 2) {
+          score += 5;
+          spawnParticles(o.x, o.y, "#fbbf24", 15);
+          playTone(780, "triangle", 0.12);
+          orbs.splice(i, 1);
+          continue;
+        }
+
+        if (o.y > canvas.height + 20) orbs.splice(i, 1);
+      }
+
+      // Update Particles
+      for (let i = particles.length - 1; i >= 0; i--) {
+        const p = particles[i];
+        p.x += p.vx;
+        p.y += p.vy;
+        p.life -= 0.035;
+        if (p.life <= 0) particles.splice(i, 1);
+      }
+    }
+
+    function draw() {
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+      // Subtle Grid Lines
+      ctx.strokeStyle = "rgba(255, 255, 255, 0.03)";
+      ctx.lineWidth = 1;
+      for (let x = 0; x < canvas.width; x += 50) {
+        ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, canvas.height); ctx.stroke();
+      }
+
+      // Draw Player
+      if (state !== "GAMEOVER") {
+        ctx.shadowBlur = 16;
+        ctx.shadowColor = player.color;
+        ctx.fillStyle = player.color;
+        ctx.beginPath();
+        ctx.roundRect(player.x, player.y, player.w, player.h, 8);
+        ctx.fill();
+        ctx.shadowBlur = 0;
+      }
+
+      // Draw Hazards
+      ctx.shadowBlur = 12;
+      ctx.shadowColor = "#ef4444";
+      ctx.fillStyle = "#ef4444";
+      hazards.forEach(h => {
+        ctx.beginPath();
+        ctx.roundRect(h.x, h.y, h.w, h.h, 6);
+        ctx.fill();
+      });
+
+      // Draw Bonus Orbs
+      ctx.shadowColor = "#fbbf24";
+      ctx.fillStyle = "#fbbf24";
+      orbs.forEach(o => {
+        ctx.beginPath();
+        ctx.arc(o.x, o.y, o.r, 0, Math.PI * 2);
+        ctx.fill();
+      });
+      ctx.shadowBlur = 0;
+
+      // Draw Particles
+      particles.forEach(p => {
+        ctx.globalAlpha = p.life;
+        ctx.fillStyle = p.color;
+        ctx.fillRect(p.x, p.y, 5, 5);
+      });
+      ctx.globalAlpha = 1;
+
+      // HUD
+      ctx.fillStyle = "#f3f4f6";
+      ctx.font = "bold 20px system-ui";
+      ctx.textAlign = "left";
+      ctx.fillText(`Score: ${score}`, 20, 36);
+      ctx.textAlign = "right";
+      ctx.fillStyle = "#9ca3af";
+      ctx.fillText(`Best: ${highScore}`, canvas.width - 20, 36);
+
+      // Overlays
+      if (state === "START" || state === "GAMEOVER") {
+        ctx.fillStyle = "rgba(9, 10, 15, 0.78)";
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+        ctx.textAlign = "center";
+        ctx.fillStyle = "#f3f4f6";
+        ctx.font = "bold 42px system-ui";
+        ctx.fillText(state === "START" ? "NEON DODGER" : "GAME OVER", canvas.width / 2, 290);
+
+        ctx.font = "18px system-ui";
+        ctx.fillStyle = "#9ca3af";
+        ctx.fillText(
+          state === "START"
+            ? "Move with A/D, Arrow Keys, or Mouse • Grab Gold Orbs (+5)"
+            : `Final Score: ${score}`,
+          canvas.width / 2,
+          340
+        );
+
+        ctx.fillStyle = "#6366f1";
+        ctx.font = "bold 20px system-ui";
+        ctx.fillText("Click or Press SPACE to Play", canvas.width / 2, 400);
+      }
+    }
+
+    function loop() {
+      update();
+      draw();
+      requestAnimationFrame(loop);
+    }
+
+    loop();
+  </script>
+</body>
+</html>
